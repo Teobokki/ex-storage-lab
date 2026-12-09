@@ -4,3 +4,5 @@ __pycache__/
 *.log
 shots_raw/
 shots_small/
+build1f/
+dist1f/
