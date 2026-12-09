@@ -1,4 +1,4 @@
-#define MyVer "1.0.0"
+#define MyVer "1.1.0"
 [Setup]
 AppId={{9A67CFBB-5E39-408C-A13F-677448FA2798}
 AppName=EX STORAGE LAB

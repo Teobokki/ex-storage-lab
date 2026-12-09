@@ -1,3 +1,5 @@
+import os
+ONEFILE = bool(os.environ.get('EXSL_ONEFILE'))
 # -*- mode: python ; coding: utf-8 -*-
 # EX STORAGE LAB - one onedir build; the installer and the portable zip are both made from dist\EX STORAGE LAB
 DROP = ['QtNetwork', 'QtQml', 'QtQuick', 'QtPdf', 'QtWebEngine', 'QtWebEngineCore', 'QtWebEngineWidgets', 'QtWebChannel', 'QtOpenGL',
@@ -17,6 +19,10 @@ a.binaries = [b for b in a.binaries if not any(x in b[0].lower().replace('\\', '
               and 'opengl32sw' not in b[0].lower() and 'qtvirtualkeyboard' not in b[0].lower()]
 a.datas = [d for d in a.datas if '/translations/' not in d[0].replace('\\', '/').lower()]
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='EX STORAGE LAB', console=False, upx=False, version='version.txt',
-          icon=['assets/logo.ico'])
-coll = COLLECT(exe, a.binaries, a.datas, upx=False, name='EX STORAGE LAB')
+if ONEFILE:
+    exe = EXE(pyz, a.scripts, a.binaries, a.datas, [], name='EX STORAGE LAB Portable', console=False, upx=False,
+              version='version.txt', icon=['assets/logo.ico'])
+else:
+    exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name='EX STORAGE LAB', console=False, upx=False,
+              version='version.txt', icon=['assets/logo.ico'])
+    coll = COLLECT(exe, a.binaries, a.datas, upx=False, name='EX STORAGE LAB')

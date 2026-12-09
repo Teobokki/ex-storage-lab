@@ -3,7 +3,7 @@
 import json, os, re, ssl, sys, threading, time, urllib.error, urllib.request
 
 APP_NAME = "EX STORAGE LAB"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.1.0"
 REPO = "Teobokki/ex-storage-lab"
 LATEST_URL = "https://raw.githubusercontent.com/%s/main/latest.json" % REPO
 RELEASES_URL = "https://github.com/%s/releases/latest" % REPO
@@ -275,8 +275,135 @@ class ResultDialog(QDialog):
         ok = QPushButton("OK"); ok.setObjectName("primary"); ok.clicked.connect(self.accept); row.addWidget(ok)
 
 
+# ---------------------------------------------------------------- CLEAR 98 GB
+def safe_rows_empty(d):
+    return not any(not r.data(0, Qt.UserRole)[2] for r in d.rows)
+
+
+class TargetDialog(QDialog):
+    """CLEAR 98 GB: shows the safe items picked toward 98 GB (ticked, each can be unticked) and the user's own files
+    (never ticked). Confirming here is the confirmation - nothing is removed before the user presses the button."""
+
+    def __init__(self, parent, picked, safe, personal, target=core.TARGET_98):
+        super().__init__(parent)
+        self.setWindowTitle("CLEAR 98 GB - %s" % APP_NAME); self.setModal(True)
+        scr = QGuiApplication.primaryScreen().availableGeometry()
+        self.resize(min(960, int(scr.width() * 0.85)), min(700, int(scr.height() * 0.85)))
+        self.target = target; self.rows = []
+        v = QVBoxLayout(self); v.setContentsMargins(22, 20, 22, 18); v.setSpacing(10)
+        picked_total = sum(i.size for c, i in picked)
+        safe_total = sum(i.size for c, i in safe); self.safe_total = safe_total
+        v.addWidget(lbl("CLEAR 98 GB", "h2"))
+        if not safe:
+            head = "No safe reclaimable space was found (caches, temporary files, Recycle Bin)."
+        elif safe_total < target:
+            head = "Only %s of safe reclaimable space was found - less than the 98 GB target. You can clear the %s found." % (
+                core.human(safe_total), core.human(picked_total))
+        else:
+            head = "%s of safe reclaimable space is ticked toward the 98 GB target." % core.human(picked_total)
+            if picked_total > target:
+                head += " One single item is larger than 98 GB, so untick it if you don't want it."
+        self.head = lbl(head, "big", True); v.addWidget(self.head)
+        prot = lbl("\U0001f6e1  EX apps & games are protected - EX / HYPERION DIGITAL EX apps and store, EX CREATOR STUDIO, REX 7 ENGINE, all installed apps, game folders (Steam, Epic, Xbox), save games, your Downloads folder and pictures, PowerPoint/PDF files and anything named EX LOGO are never listed or removed.", None, True)
+        prot.setStyleSheet("color:%s;font-weight:700" % TEAL); v.addWidget(prot)
+        v.addWidget(lbl("Safest first (browser / app / thumbnail caches), then old temporary files, then the Recycle Bin, largest first. "
+                        "Untick anything you want to keep. Nothing is removed until you press the button below.", "muted", True))
+        t = QTreeWidget(); t.setColumnCount(4); t.setHeaderLabels(["What will be removed", "Size", "Category", "Location"])
+        t.setAlternatingRowColors(True); t.setUniformRowHeights(True); t.setSelectionMode(QAbstractItemView.NoSelection)
+        h = t.header(); h.setSectionResizeMode(0, QHeaderView.Stretch)
+        for c in (1, 2, 3):
+            h.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        self.t = t; self._syncing = True
+        picked_ids = {id(i) for c, i in picked}
+        junk = [(c, i) for c, i in safe if c.id != "whatsapp"]; wa = [(c, i) for c, i in safe if c.id == "whatsapp"]
+        grp = self._group("SAFE RECLAIMABLE SPACE  -  caches, temporary files, logs, update leftovers, Recycle Bin", sum(i.size for c, i in junk), TEAL)
+        for c, i in junk:
+            self._row(grp, c, i, id(i) in picked_ids, False)
+        if wa:
+            wg = self._group("WHATSAPP  -  WhatsApp Desktop cache and media (login, session and databases are never touched)",
+                             sum(i.size for c, i in wa), TEAL)
+            for c, i in wa:
+                self._row(wg, c, i, id(i) in picked_ids, False)
+        personal = []          # CLEAR 98 GB only ever offers junk (caches, temp, logs, Recycle Bin, update leftovers)
+        if personal:
+            pg = self._group("YOUR OWN FILES  -  Downloads, Documents, Pictures, Desktop, Videos, Music  (never ticked for you)",
+                             sum(i.size for c, i in personal), WARN)
+            for c, i in personal[:2000]:
+                self._row(pg, c, i, False, True)
+        t.expandAll(); self._syncing = False
+        t.itemChanged.connect(self._changed)
+        v.addWidget(t, 1)
+        v.addWidget(lbl("HOW SHOULD THEY BE REMOVED?", "h2"))
+        self.rb_recycle = QRadioButton("Move to Recycle Bin  (recommended - you can restore them later)")
+        self.rb_perm = QRadioButton("Delete permanently  (frees the space right away, cannot be undone)")
+        self.rb_recycle.setChecked(True)
+        g = QButtonGroup(self); g.addButton(self.rb_recycle); g.addButton(self.rb_perm)
+        v.addWidget(self.rb_recycle); v.addWidget(self.rb_perm)
+        self.warn = lbl("", None, True); self.warn.setStyleSheet("color:%s;font-weight:600" % WARN); v.addWidget(self.warn)
+        self.rb_perm.toggled.connect(lambda *_: self._update())
+        row = QHBoxLayout(); row.addStretch(1)
+        cancel = QPushButton("Cancel"); cancel.clicked.connect(self.reject); row.addWidget(cancel)
+        self.go = QPushButton(); self.go.setObjectName("primary"); self.go.clicked.connect(self.accept); row.addWidget(self.go)
+        v.addLayout(row)
+        cancel.setDefault(True); cancel.setFocus()
+        self._update()
+
+    def _group(self, text, size, color):
+        g = QTreeWidgetItem([text, core.human(size), "", ""]); g.setFlags(Qt.ItemIsEnabled)
+        f = g.font(0); f.setBold(True); g.setFont(0, f); g.setFont(1, f); g.setForeground(0, QBrush(QColor(color)))
+        self.t.addTopLevelItem(g); return g
+
+    def _row(self, parent, c, i, on, personal):
+        if i.kind == "recyclebin":
+            name, loc = "Recycle Bin  -  " + i.note, "all drives"
+        elif i.kind == "folder" and i.note:
+            name, loc = i.note, short_path(i.path)
+        else:
+            name, loc = os.path.basename(i.path) or i.path, short_path(os.path.dirname(i.path))
+        r = QTreeWidgetItem([name, core.human(i.size), c.title, loc])
+        r.setFlags((r.flags() | Qt.ItemIsUserCheckable) & ~Qt.ItemIsAutoTristate)
+        r.setCheckState(0, Qt.Checked if on else Qt.Unchecked)
+        r.setData(0, Qt.UserRole, (c, i, personal)); r.setToolTip(0, i.path); r.setToolTip(3, i.path)
+        if personal:
+            r.setForeground(0, QBrush(QColor(WARN)))
+        parent.addChild(r); self.rows.append(r)
+
+    def _changed(self, item, col):
+        if self._syncing or col != 0 or not item.data(0, Qt.UserRole):
+            return
+        self._update()
+
+    def chosen(self):
+        return [r.data(0, Qt.UserRole)[:2] for r in self.rows if r.checkState(0) == Qt.Checked]
+
+    def _update(self):
+        ch = self.chosen(); total = sum(i.size for c, i in ch)
+        perm = self.rb_perm.isChecked()
+        self.total = total
+        self.go.setText((("Delete %s permanently" if perm else "Clear %s") % core.human(total)) if ch else "Nothing ticked")
+        self.go.setEnabled(bool(ch))
+        self.go.setObjectName("danger" if perm else "primary"); self.go.style().unpolish(self.go); self.go.style().polish(self.go)
+        if not safe_rows_empty(self) and self.safe_total < self.target:
+            self.head.setText("Only %s of safe reclaimable space was found - less than the 98 GB target. You can clear the %s ticked." % (
+                core.human(self.safe_total), core.human(total)))
+        elif self.safe_total >= self.target:
+            self.head.setText("%s ticked toward the 98 GB target." % core.human(total))
+        w = []
+        if any(r.data(0, Qt.UserRole)[2] for r in self.rows if r.checkState(0) == Qt.Checked):
+            w.append("You ticked some of YOUR OWN files. Make sure you don't need them.")
+        if any(c.permanent_only for c, i in ch):
+            w.append("Emptying the Recycle Bin is always permanent.")
+        if not self.rb_perm.isChecked() and ch and not all(c.permanent_only for c, i in ch):
+            w.append("Moved to the Recycle Bin, the space is only freed on disk once the Recycle Bin is emptied.")
+        self.warn.setText("\n".join("\u26a0  " + x for x in w)); self.warn.setVisible(bool(w))
+
+    @property
+    def recycle(self):
+        return self.rb_recycle.isChecked()
+
+
 # ---------------------------------------------------------------- main window
-CAT_ORDER = ["temp", "recycle", "browser", "system", "apps", "installers", "large", "dupes"]
+CAT_ORDER = ["temp", "recycle", "browser", "system", "apps", "logs", "updates", "installers", "large", "dupes"]
 
 
 class Main(QMainWindow):
@@ -316,6 +443,10 @@ class Main(QMainWindow):
         sp = panel(); sl = QHBoxLayout(sp); sl.setContentsMargins(16, 10, 16, 10); sl.setSpacing(12)
         self.scan_btn = QPushButton("Scan for reclaimable space"); self.scan_btn.setObjectName("primary"); self.scan_btn.clicked.connect(self.scan)
         sl.addWidget(self.scan_btn)
+        self.target_btn = QPushButton("CLEAR 98 GB"); self.target_btn.setObjectName("primary")
+        self.target_btn.setToolTip("Finds up to 98 GB of safe reclaimable space (caches, temporary files, Recycle Bin), shows you the list "
+                                   "with sizes, and clears only what you confirm. Your own files are never ticked for you.")
+        self.target_btn.clicked.connect(self.clear_target); sl.addWidget(self.target_btn)
         sl.addWidget(lbl("Large files from", "muted"))
         self.min_mb = QSpinBox(); self.min_mb.setRange(50, 100000); self.min_mb.setSingleStep(50); self.min_mb.setValue(500); self.min_mb.setSuffix(" MB")
         sl.addWidget(self.min_mb)
@@ -399,7 +530,7 @@ class Main(QMainWindow):
     # ---- scan
     def set_busy(self, on, text=""):
         self.busy = on; self.bar.setVisible(on); self.stop_btn.setVisible(on)
-        self.scan_btn.setEnabled(not on); self.clean_btn.setEnabled(not on and bool(self.chosen())); self.min_mb.setEnabled(not on)
+        self.scan_btn.setEnabled(not on); self.target_btn.setEnabled(not on); self.clean_btn.setEnabled(not on and bool(self.chosen())); self.min_mb.setEnabled(not on)
         if text:
             self.scan_info.setText(text)
 
@@ -407,14 +538,14 @@ class Main(QMainWindow):
         self._cancel = True
 
     def scan(self):
-        self._cancel = False; self.tree.clear(); self.cats = []; self.update_sel()
+        self._cancel = False; self._pending_target = False; self.tree.clear(); self.cats = []; self.update_sel()
         self.set_busy(True, "Scanning\u2026"); self.add_log("Scan started (large files from %d MB)." % self.min_mb.value())
         mb = self.min_mb.value()
 
         def run():
             s = core.Scanner(cancel=lambda: self._cancel, progress=self.b.scan_progress.emit)
             out = []
-            for fn in (s.temp, s.recycle, s.browsers, s.windows, s.app_caches, s.installers, lambda: s.large(mb), s.duplicates):
+            for fn in (s.temp, s.recycle, s.browsers, s.windows, s.app_caches, s.old_logs, s.update_leftovers, s.whatsapp, s.installers, lambda: s.large(mb), s.duplicates):
                 if self._cancel:
                     break
                 try:
@@ -466,10 +597,51 @@ class Main(QMainWindow):
             total += c.size
         self.tree.setColumnWidth(0, max(260, int(self.tree.viewport().width() * 0.42)))
         self._syncing = False
+        if getattr(self, "_pending_target", False):
+            self._pending_target = False
+            if self._cancel:
+                self.set_busy(False, "CLEAR 98 GB stopped - nothing was removed.")
+            else:
+                QTimer.singleShot(0, self.show_target)
+            return
         self.set_busy(False, ("Found %s you could free in %d categories. Tick what you want removed - expand a category to pick individual files."
                               % (core.human(total), sum(1 for c in cats if c.items))) if not self._cancel else "Scan stopped.")
         self.add_log("Scan finished: %s reclaimable. " % core.human(total) + ", ".join("%s %s" % (c.title, core.human(c.size)) for c in cats))
         self.update_sel()
+
+    # ---- CLEAR 98 GB
+    def clear_target(self):
+        if self.busy:
+            return
+        self.scan()
+        self._pending_target = True
+        self.set_busy(True, "CLEAR 98 GB: scanning for safe reclaimable space\u2026")
+        self.add_log("CLEAR 98 GB: scanning (target 98 GB).")
+
+    def show_target(self):
+        picked, safe, personal = core.plan_target(self.cats)
+        pt = sum(i.size for c, i in picked)
+        self.add_log("CLEAR 98 GB: %s of safe reclaimable space picked from %s found. Your own files and installed apps are never offered here." % (
+            core.human(pt), core.human(sum(i.size for c, i in safe))))
+        if not safe:
+            self.set_busy(False, "CLEAR 98 GB: nothing reclaimable was found.")
+            QMessageBox.information(self, APP_NAME, "CLEAR 98 GB: nothing reclaimable was found.")
+            return
+        self.set_busy(False, "CLEAR 98 GB: %s ticked toward the 98 GB target. Review the list - nothing is removed until you confirm." % core.human(pt))
+        dlg = TargetDialog(self, picked, safe, personal); self._tdlg = dlg
+        if os.environ.get("EXSL_SHOTS") or os.environ.get("EXSL98_SHOTS"):
+            dlg.show(); return
+        if dlg.exec() != QDialog.Accepted:
+            self.add_log("CLEAR 98 GB cancelled - nothing was removed."); return
+        ch = dlg.chosen()
+        if not ch:
+            return
+        for c in self.cats:
+            for i in c.items:
+                i.selected = False
+        for c, i in ch:
+            i.selected = True                      # delete() only removes items the user ticked
+        self.run_delete(ch, dlg.recycle)
 
     # ---- selection
     def short(self, p):
@@ -614,7 +786,11 @@ def main():
     app.setWindowIcon(QIcon(res("assets", "logo.ico"))); app.setStyleSheet(QSS.replace("{CB_OFF}", res("assets", "cb_off.png").replace("\\", "/"))
                       .replace("{CB_ON}", res("assets", "cb_on.png").replace("\\", "/")).replace("{CB_PART}", res("assets", "cb_part.png").replace("\\", "/")))
     w = Main(); w.show()
-    if os.environ.get("EXSL_SHOTS"):           # developer screenshot run (tests/shots.py is not part of the build)
+    if os.environ.get("EXSL98_SHOTS"):         # developer screenshot run for CLEAR 98 GB
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests"))
+        import shots98
+        shots98.run(app, w)
+    elif os.environ.get("EXSL_SHOTS"):         # developer screenshot run (tests/shots.py is not part of the build)
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tests"))
         import shots
         shots.run(app, w)

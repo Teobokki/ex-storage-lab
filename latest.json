@@ -1,9 +1,8 @@
 {
-  "version": "1.0.0",
-  "url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.0.0/EX.STORAGE.LAB.Setup.1.0.0.exe",
-  "installer_url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.0.0/EX.STORAGE.LAB.Setup.1.0.0.exe",
-  "full_url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.0.0/EX.STORAGE.LAB.1.0.0.Windows.x64.zip",
-  "portable_url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.0.0/EX.STORAGE.LAB.1.0.0.Windows.x64.zip",
-  "release_url": "https://github.com/Teobokki/ex-storage-lab/releases/tag/v1.0.0",
-  "notes": "EX STORAGE LAB 1.0.0: frees up storage but always asks first. Drive usage, Temp, Recycle Bin, browser caches, thumbnails/dumps/error reports, app caches, old installers, Large Files and Duplicate Files finders. Nothing is deleted until you tick it and confirm; Move to Recycle Bin by default."
+  "version": "1.1.0",
+  "url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.1.0/EX.STORAGE.LAB.Setup.1.1.0.exe",
+  "installer_url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.1.0/EX.STORAGE.LAB.Setup.1.1.0.exe",
+  "portable_url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.1.0/EX.STORAGE.LAB.Portable.1.1.0.exe",
+  "release_url": "https://github.com/Teobokki/ex-storage-lab/releases/tag/v1.1.0",
+  "notes": "EX STORAGE LAB 1.1.0: new CLEAR 98 GB button. It finds up to 98 GB of junk (caches, temp, old logs, Windows Update leftovers, Recycle Bin) plus WhatsApp Desktop cache/media, shows the list with sizes so you can untick items, and removes nothing until you confirm. Protected and never listed or removed: EX / HYPERION DIGITAL EX apps and the store, EX CREATOR STUDIO, REX 7 ENGINE, all installed apps, games and save games, the whole Downloads folder, pictures, PowerPoint/PDF files and anything named EX LOGO. Protected items stay where they are."
 }

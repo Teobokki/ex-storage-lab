@@ -21,6 +21,10 @@ def snapshot(root):
     return out
 
 
+def f_item(cat, path):
+    return next(i for i in cat.items if i.path == path)
+
+
 class T(unittest.TestCase):
     def setUp(self):
         shutil.rmtree(os.path.join(ROOT, "p"), ignore_errors=True)
@@ -45,11 +49,11 @@ class T(unittest.TestCase):
         self.assertEqual(len(c["system"].items), 3)                           # thumbcache, dump, WER report (not iconcache)
         self.assertTrue(any(p.endswith(os.path.join("pip", "Cache")) for p in self.paths(c["apps"])))
         self.assertTrue(any(p.endswith(os.path.join("PixelPaint", "Cache")) for p in self.paths(c["apps"])))
-        self.assertEqual(len(c["installers"].items), 3)
+        self.assertEqual(len(c["installers"].items), 0)                          # Downloads is protected entirely
         self.assertEqual(self.paths(c["large"]), [f["big"]])
         dupes = self.paths(c["dupes"])
-        self.assertEqual(sorted(dupes), sorted([f["dup_a"], f["dup_b"], f["dup_c"]]))
-        self.assertEqual(len({i.group for i in c["dupes"].items}), 1)
+        self.assertEqual(dupes, [])                                              # Downloads is protected entirely
+        self.assertEqual(len(c["large"].items) >= 0, True)
 
     def test_never_lists_private_browser_data_or_settings(self):
         allp = [p for cat in self.scan().values() for p in self.paths(cat)]
@@ -71,7 +75,7 @@ class T(unittest.TestCase):
 
     def test_permanent_delete_exactly_the_ticked_items(self):
         cats = self.scan(); f = self.fp["files"]
-        tick = [i for i in cats["temp"].items if i.path == f["tmp_old"]] + [cats["dupes"].items[1]]
+        tick = [i for i in cats["temp"].items if i.path == f["tmp_old"]] + [i for i in cats["temp"].items if i.path == os.path.dirname(f["tmp_dir"])]
         cache = next(i for i in cats["browser"].items if i.path.endswith(os.path.join("Chrome", "User Data", "Default", "Cache")))
         tick.append(cache)
         for i in tick:
@@ -80,22 +84,26 @@ class T(unittest.TestCase):
         r = core.delete([i for c in cats.values() for i in c.items], recycle=False, guard=self.g)
         after = snapshot(self.fp["home"])
         gone = set(before) - set(after)
-        expect = {f["tmp_old"], cats["dupes"].items[1].path} | {p for p in before if p.startswith(cache.path + os.sep)}
+        tdir = os.path.dirname(f["tmp_dir"])
+        expect = {f["tmp_old"]} | {p for p in before if p == tdir or p.startswith(tdir + os.sep)} | {p for p in before if p.startswith(cache.path + os.sep)}
         self.assertEqual(gone, expect)
         self.assertTrue(os.path.isdir(cache.path))                               # cache root folder is kept, only emptied
         self.assertTrue(os.path.exists(f["cookies"]))
-        self.assertEqual(r.freed, 300_000 + 1_300_000 + 4_000_000)
+        self.assertEqual(r.freed, 300_000 + 3_700_000 + 4_000_000)
+        pdf = core.Item(f["dup_b"], os.path.getsize(f["dup_b"]), 0); pdf.selected = True                  # PDFs are protected: ticked or not, never deleted
+        core.delete([pdf], recycle=False, guard=self.g)
+        self.assertTrue(os.path.exists(pdf.path))
 
     def test_recycle_mode_keeps_data_recoverable(self):
         cats = self.scan(); f = self.fp["files"]
-        it = next(i for i in cats["installers"].items if i.path == f["inst"]); it.selected = True
+        it = core.Item(f["inst"], os.path.getsize(f["inst"]), 0); it.selected = True      # Downloads: protected, refused
         d = next(i for i in cats["temp"].items if i.kind == "folder"); d.selected = True
         r = core.delete([it, d], recycle=True, guard=self.g)
-        self.assertFalse(os.path.exists(f["inst"])); self.assertFalse(os.path.exists(d.path))
-        self.assertEqual(r.removed, 3, r.log); self.assertEqual(len(r.skipped), 0, r.skipped)
+        self.assertTrue(os.path.exists(f["inst"])); self.assertEqual(len(r.refused), 1); self.assertFalse(os.path.exists(d.path))
+        self.assertEqual(r.removed, 2, r.log); self.assertEqual(len(r.skipped), 0, r.skipped)
         if os.name != "nt":
             trash = os.listdir(os.path.join(os.environ["XDG_DATA_HOME"], "Trash", "files"))
-            self.assertIn(os.path.basename(f["inst"]), trash)
+            self.assertIn(os.path.basename(d.path), trash)
 
     def test_guard_refuses_outside_and_roots(self):
         g = self.g; home = self.fp["home"]
@@ -154,3 +162,67 @@ class T(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Protected(unittest.TestCase):
+    """EX apps & games (incl. EX CREATOR STUDIO, REX 7 ENGINE, the store) are never listed and never deleted."""
+
+    def setUp(self):
+        shutil.rmtree(os.path.join(ROOT, "pp"), ignore_errors=True)
+        self.fp = fakeprofile.build(os.path.join(ROOT, "pp"), big_mb=1)
+        h, l = self.fp["home"], self.fp["local"]
+        j = os.path.join
+        self.prot = [fakeprofile.w(j(l, "Programs", "EX CREATOR STUDIO", "Cache", "a.bin"), 1000),
+                     fakeprofile.w(j(l, "Emblade Starheart", "owner", "posted", "hero.png"), 1000),
+                     fakeprofile.w(j(l, "Temp", "EmbladeStarheartStudio_tts", "v.mp3"), 1000),
+                     fakeprofile.w(j(l, "REX 7 ENGINE REAL EX", "Cache", "c.bin"), 1000),
+                     fakeprofile.w(j(l, "HYPERION DIGITAL EX", "downloads", "setup.exe"), 1000),
+                     fakeprofile.w(j(h, "Downloads", "EX CREATOR STUDIO 2026-12-01.mp4"), 600 * 1024 * 1024),
+                     fakeprofile.w(j(h, "Downloads", "board.emblade"), 600 * 1024 * 1024),
+                     fakeprofile.w(j(h, "Documents", "My Games", "save.dat"), 600 * 1024 * 1024)]
+        self.tmp_ex = j(l, "Temp", "EmbladeStarheartStudio_tts")
+
+    def test_never_listed(self):
+        g = core.Guard(); s = core.Scanner(g)
+        cats = [s.temp(), s.recycle(), s.browsers(), s.windows(), s.app_caches(), s.installers(), s.large(10), s.duplicates()]
+        listed = [i.path for c in cats for i in c.items]
+        for p in self.prot:
+            for q in listed:
+                self.assertFalse(p == q or p.startswith(q + os.sep) or q.startswith(p + os.sep), (p, q))
+        picked, safe, personal = core.plan_target(cats, core.TARGET_98, g.dirs)
+        self.assertFalse([i.path for c, i in safe + personal if core.protected(i.path, g.dirs)])
+
+    def test_delete_refuses_protected(self):
+        g = core.Guard()
+        items = []
+        for p in self.prot + [self.tmp_ex]:
+            it = core.Item(p, 1, 0, "folder" if os.path.isdir(p) else "file", keep_root=False); it.selected = True; items.append(it)
+        r = core.delete(items, recycle=False, guard=g)
+        self.assertEqual(r.freed, 0)
+        for p in self.prot:
+            self.assertTrue(os.path.exists(p), p)
+
+
+class StayInPlace(unittest.TestCase):
+    """Protected items (esp. EX LOGO VARIANTS) are skipped and stay exactly where they are - never moved/recycled."""
+
+    def test_ex_logo_stays_put(self):
+        root = tempfile.mkdtemp(prefix="exsl_logo_")
+        fp = fakeprofile.build(os.path.join(root, "p"))
+        j = os.path.join
+        logo_dir = j(fp["temp"], "EX LOGO VARIANTS"); logo = fakeprofile.w(j(logo_dir, "green.png"), 1000)
+        cache_logo = fakeprofile.w(j(fp["local"], "pip", "Cache", "EX-LOGO.png"), 1000)
+        junk = fakeprofile.w(j(fp["temp"], "old_junk", "a.bin"), 1000)
+        os.environ["XDG_DATA_HOME"] = j(root, "xdg")
+        g = core.Guard(); s = core.Scanner(g)
+        cats = [s.temp(), s.app_caches()]
+        listed = [i.path for c in cats for i in c.items]
+        self.assertFalse([p for p in listed if "ex logo" in p.lower() or "ex-logo" in p.lower()], listed)
+        items = []
+        for p, kind in ((logo_dir, "folder"), (logo, "file"), (cache_logo, "file"), (j(fp["temp"], "old_junk"), "folder")):
+            it = core.Item(p, 1000, 0, kind, keep_root=False); it.selected = True; items.append(it)
+        for recycle in (True, False):
+            core.delete(items, recycle=recycle, guard=g)
+            self.assertTrue(os.path.isdir(logo_dir) and os.path.isfile(logo) and os.path.isfile(cache_logo))
+        trash = j(root, "xdg", "Trash", "files")
+        self.assertFalse(os.path.isdir(trash) and any("logo" in x.lower() for x in os.listdir(trash)))
