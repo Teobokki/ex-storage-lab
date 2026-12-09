@@ -1,8 +1,8 @@
 {
-  "version": "1.1.0",
-  "url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.1.0/EX.STORAGE.LAB.Setup.1.1.0.exe",
-  "installer_url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.1.0/EX.STORAGE.LAB.Setup.1.1.0.exe",
-  "portable_url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.1.0/EX.STORAGE.LAB.Portable.1.1.0.exe",
-  "release_url": "https://github.com/Teobokki/ex-storage-lab/releases/tag/v1.1.0",
-  "notes": "EX STORAGE LAB 1.1.0: new CLEAR 98 GB button. It finds up to 98 GB of junk (caches, temp, old logs, Windows Update leftovers, Recycle Bin) plus WhatsApp Desktop cache/media, shows the list with sizes so you can untick items, and removes nothing until you confirm. Protected and never listed or removed: EX / HYPERION DIGITAL EX apps and the store, EX CREATOR STUDIO, REX 7 ENGINE, all installed apps, games and save games, the whole Downloads folder, pictures, PowerPoint/PDF files and anything named EX LOGO. Protected items stay where they are."
+  "version": "1.1.1",
+  "url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.1.1/EX.STORAGE.LAB.Setup.1.1.1.exe",
+  "installer_url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.1.1/EX.STORAGE.LAB.Setup.1.1.1.exe",
+  "portable_url": "https://github.com/Teobokki/ex-storage-lab/releases/download/v1.1.1/EX.STORAGE.LAB.Portable.1.1.1.exe",
+  "release_url": "https://github.com/Teobokki/ex-storage-lab/releases/tag/v1.1.1",
+  "notes": "EX STORAGE LAB 1.1.1: fixes CLEAR 98 GB not freeing space and repeating. Windows Update leftovers that need admin are no longer offered (they were refused every time). Junk now defaults to Delete permanently. The end screen shows the real free-space change, how many files were skipped and why, and no automatic rescan runs after Clear. All protections unchanged."
 }
