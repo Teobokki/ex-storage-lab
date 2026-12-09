@@ -4,12 +4,12 @@ VSVersionInfo(
     StringFileInfo([StringTable('040904B0', [
       StringStruct('CompanyName', 'EX Inc.'),
       StringStruct('FileDescription', 'EX STORAGE LAB'),
-      StringStruct('FileVersion', '1.1.0'),
+      StringStruct('FileVersion', '1.1.1'),
       StringStruct('InternalName', 'EX STORAGE LAB'),
       StringStruct('LegalCopyright', '\u00a92026 EX Inc./HYPERION DIGITAL \u00a92026'),
       StringStruct('OriginalFilename', 'EX STORAGE LAB.exe'),
       StringStruct('ProductName', 'EX STORAGE LAB'),
-      StringStruct('ProductVersion', '1.1.0')])]),
+      StringStruct('ProductVersion', '1.1.1')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
 )

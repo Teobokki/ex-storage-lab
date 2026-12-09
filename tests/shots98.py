@@ -4,7 +4,7 @@ src = "/workspace/ex-storage-lab"; sys.path.insert(0, os.path.join(src, "tests")
 import fakeprofile
 out = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else os.environ.get("EXSL98_SHOTS", ".")
 mode = sys.argv[2] if len(sys.argv) > 2 else "less"
-root = os.path.join(tempfile.gettempdir(), "exsl98_profile_" + mode); shutil.rmtree(root, ignore_errors=True)
+root = os.environ.get("EXSL98_ROOT") or os.path.join(tempfile.gettempdir(), "exsl98_profile_" + mode); shutil.rmtree(root, ignore_errors=True)
 fp = fakeprofile.build(root, big_mb=1, showcase=True)
 if mode == "big":           # a big but safe cache so the 98 GB target can be reached (sparse)
     fakeprofile.sparse(os.path.join(fp["temp"], "render_cache_old", "frames.bin"), 60 * 1024 ** 3)
@@ -29,6 +29,12 @@ for rel in [("Downloads", "photo.jpg"), ("Pictures", "Camera Roll", "IMG_1.jpg")
     PROT.append(fakeprofile.sparse(os.path.join(fp["home"], *rel), 1024 ** 3))
 PROT.append(fakeprofile.sparse(os.path.join(fp["temp"], "EX LOGO VARIANTS", "logo.png"), 1024 ** 2))
 PROT.append(fakeprofile.sparse(os.path.join(fp["local"], "pip", "Cache", "EX-LOGO old.png"), 1024 ** 2))
+# real junk (real bytes) + a file that a running program is using (kept open, no share-delete on Windows)
+JUNK = [fakeprofile.w(os.path.join(fp["temp"], "old_real_junk", "blob.bin"), 150 * 1024 ** 2),
+        fakeprofile.w(os.path.join(fp["local"], "NVIDIA", "DXCache", "real.bin"), 100 * 1024 ** 2),
+        fakeprofile.w(os.path.join(fp["local"], "Microsoft", "Windows", "INetCache", "x.dat"), 5 * 1024 ** 2)]
+LOCKED = fakeprofile.w(os.path.join(fp["temp"], "in_use_by_app.tmp"), 5 * 1024 ** 2)
+_HOLD = open(LOCKED, "rb") if os.name == "nt" else None
 os.environ["EXSL98_SHOTS"] = out
 import ex_storage_lab as ui
 from PySide6.QtWidgets import QLabel as _QL
@@ -65,13 +71,25 @@ def run(app, w):
         pers = [r for r in d.rows if r.data(0, Qt.UserRole)[2]]
         print("PERSONAL_ROWS", len(pers), "ticked", sum(1 for r in pers if r.checkState(0) == Qt.Checked), flush=True)
         if os.environ.get("DO_CLEAR") == "1":
+            print("DIALOG_DEFAULT_PERMANENT", d.rb_perm.isChecked(), "GO_TEXT", d.go.text(), flush=True)
             for c, i in ch:
                 i.selected = True
-            d.accept(); w.run_delete(ch, True)
+            grab(d, "98_confirm_before_clear_%s.png" % mode)
+            rec = d.recycle; d.accept(); w.run_delete(ch, rec)
         else:
             QTimer.singleShot(300, app.quit)
     def after_result(dlg):
-        QTimer.singleShot(800, lambda: (grab(dlg, "98_result_%s.png" % mode), QTimer.singleShot(300, app.quit)))
+        def fin():
+            grab(dlg, "98_result_%s.png" % mode)
+            print("JUNK_LEFT", [p for p in JUNK if os.path.exists(p)], flush=True)
+            print("LOCKED_STILL_THERE", os.path.exists(LOCKED), flush=True)
+            print("PROTECTED_SURVIVED", sum(1 for p in PROT if os.path.exists(p)), "OF", len(PROT), flush=True)
+            print("WA_DB_SURVIVED", os.path.exists(WA_DB), flush=True)
+            print("RESULT_TEXT", [l.text() for l in dlg.findChildren(_QL)][:6], flush=True)
+            print("TREE_ROWS_AFTER", w.tree.topLevelItemCount(), "SCANNING", w.busy, flush=True)
+            QTimer.singleShot(5000, lambda: print("NO_AUTO_RESCAN rows=%d busy=%s" % (w.tree.topLevelItemCount(), w.busy), flush=True))
+            QTimer.singleShot(5500, app.quit)
+        QTimer.singleShot(800, fin)
     w.after_result = after_result
     QTimer.singleShot(1500, start)
     QTimer.singleShot(60000, app.quit)

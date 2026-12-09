@@ -3,7 +3,7 @@
 import json, os, re, ssl, sys, threading, time, urllib.error, urllib.request
 
 APP_NAME = "EX STORAGE LAB"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 REPO = "Teobokki/ex-storage-lab"
 LATEST_URL = "https://raw.githubusercontent.com/%s/main/latest.json" % REPO
 RELEASES_URL = "https://github.com/%s/releases/latest" % REPO
@@ -254,18 +254,31 @@ class ConfirmDialog(QDialog):
 
 
 class ResultDialog(QDialog):
-    def __init__(self, parent, r, recycle, logfile):
+    def __init__(self, parent, r, recycle, logfile, drive_before=None, drive_after=None):
         super().__init__(parent)
         self.setWindowTitle("Done - %s" % APP_NAME)
         scr = QGuiApplication.primaryScreen().availableGeometry()
         self.resize(min(820, int(scr.width() * 0.8)), min(560, int(scr.height() * 0.8)))
         v = QVBoxLayout(self); v.setContentsMargins(22, 20, 22, 18); v.setSpacing(10)
         v.addWidget(lbl("CLEAN-UP COMPLETE", "h2"))
-        t = lbl("%s freed" % core.human(r.freed), "title"); v.addWidget(t)
-        v.addWidget(lbl("%s %s  \u00b7  %d skipped (in use or locked)  \u00b7  %d refused (protected)" % (
+        real = None
+        if drive_before is not None and drive_after is not None:
+            real = max(drive_after - drive_before, 0)
+        t = lbl("%s removed" % core.human(r.freed), "title"); v.addWidget(t)
+        if real is not None:
+            v.addWidget(lbl("Free space on your drive(s) went up by %s (measured before and after)." % core.human(real), "big", True))
+        v.addWidget(lbl("%s %s  \u00b7  %d skipped  \u00b7  %d refused (protected or needs admin)" % (
             plural(r.removed, "file"), "moved to the Recycle Bin" if recycle else "deleted permanently", len(r.skipped), len(r.refused)), "muted", True))
         if recycle and r.freed:
             v.addWidget(lbl("Space moved to the Recycle Bin is freed on disk only after you empty the Recycle Bin.", "muted", True))
+        if r.skipped:
+            why, where = r.skip_summary()
+            txt = "Why %d file(s) were skipped:  " % len(r.skipped) + "  \u00b7  ".join("%d %s" % (n, w) for w, n in why)
+            txt += "\nMost of them in:  " + "  \u00b7  ".join("%s (%d)" % (short_path(w), n) for w, n in where[:4])
+            txt += "\nClose those programs (browser, WhatsApp, Outlook ...) and run CLEAR 98 GB again to clear them."
+            sk = lbl(txt, None, True); sk.setStyleSheet("color:%s;font-weight:600" % WARN); v.addWidget(sk)
+        if not r.freed and not r.skipped:
+            v.addWidget(lbl("Nothing was removed.", "muted", True))
         log = QPlainTextEdit(); log.setReadOnly(True); log.setLineWrapMode(QPlainTextEdit.NoWrap)
         log.setPlainText(short_path("\n".join(r.log + (["", "Skipped:"] + ["  %s - %s" % s for s in r.skipped[:500]] if r.skipped else []))))
         v.addWidget(log, 1)
@@ -334,16 +347,16 @@ class TargetDialog(QDialog):
         t.itemChanged.connect(self._changed)
         v.addWidget(t, 1)
         v.addWidget(lbl("HOW SHOULD THEY BE REMOVED?", "h2"))
-        self.rb_recycle = QRadioButton("Move to Recycle Bin  (recommended - you can restore them later)")
-        self.rb_perm = QRadioButton("Delete permanently  (frees the space right away, cannot be undone)")
-        self.rb_recycle.setChecked(True)
-        g = QButtonGroup(self); g.addButton(self.rb_recycle); g.addButton(self.rb_perm)
-        v.addWidget(self.rb_recycle); v.addWidget(self.rb_perm)
+        self.rb_perm = QRadioButton("Delete permanently  (recommended for junk - frees the space right away, cannot be undone)")
+        self.rb_recycle = QRadioButton("Move to Recycle Bin  (you can restore them later, but the space is NOT freed until you empty it)")
+        self.rb_perm.setChecked(True)
+        g = QButtonGroup(self); g.addButton(self.rb_perm); g.addButton(self.rb_recycle)
+        v.addWidget(self.rb_perm); v.addWidget(self.rb_recycle)
         self.warn = lbl("", None, True); self.warn.setStyleSheet("color:%s;font-weight:600" % WARN); v.addWidget(self.warn)
         self.rb_perm.toggled.connect(lambda *_: self._update())
         row = QHBoxLayout(); row.addStretch(1)
         cancel = QPushButton("Cancel"); cancel.clicked.connect(self.reject); row.addWidget(cancel)
-        self.go = QPushButton(); self.go.setObjectName("primary"); self.go.clicked.connect(self.accept); row.addWidget(self.go)
+        self.go = QPushButton(); self.go.setObjectName("danger"); self.go.clicked.connect(self.accept); row.addWidget(self.go)
         v.addLayout(row)
         cancel.setDefault(True); cancel.setFocus()
         self._update()
@@ -393,8 +406,10 @@ class TargetDialog(QDialog):
             w.append("You ticked some of YOUR OWN files. Make sure you don't need them.")
         if any(c.permanent_only for c, i in ch):
             w.append("Emptying the Recycle Bin is always permanent.")
-        if not self.rb_perm.isChecked() and ch and not all(c.permanent_only for c, i in ch):
-            w.append("Moved to the Recycle Bin, the space is only freed on disk once the Recycle Bin is emptied.")
+        if perm and ch and not all(c.permanent_only for c, i in ch):
+            w.append("Permanent delete cannot be undone. Files that a running program is using are skipped and counted - close that program first to clear them too.")
+        if not perm and ch and not all(c.permanent_only for c, i in ch):
+            w.append("Moved to the Recycle Bin, the space is only freed on disk once the Recycle Bin is emptied (the Recycle Bin item itself is always emptied permanently).")
         self.warn.setText("\n".join("\u26a0  " + x for x in w)); self.warn.setVisible(bool(w))
 
     @property
@@ -716,6 +731,7 @@ class Main(QMainWindow):
 
     def run_delete(self, ch, recycle):
         self._cancel = False; self.set_busy(True, "Removing\u2026"); self.bar.setRange(0, 1000)
+        self._free_before = sum(d[3] for d in core.drives())
         self.add_log("Removing %d item(s) - %s." % (len(ch), "Recycle Bin" if recycle else "permanent"))
         self._recycle = recycle; items = [i for c, i in ch]
 
@@ -737,12 +753,19 @@ class Main(QMainWindow):
         for p, why in r.skipped[:200]:
             self.add_log("Skipped: %s (%s)" % (p, why))
         self.load_drives()
-        dlg = ResultDialog(self, r, self._recycle, self.logfile); self._res = dlg
-        if os.environ.get("EXSL_SHOTS"):
+        free_after = sum(d[3] for d in core.drives())
+        self.add_log("Removed %s (%d file(s)); %d skipped; %d refused. Free space changed by %s." % (
+            core.human(r.freed), r.removed, len(r.skipped), len(r.refused), core.human(max(free_after - self._free_before, 0))))
+        why, where = r.skip_summary() if r.skipped else ([], [])
+        for w_, n_ in why:
+            self.add_log("Skipped %d: %s" % (n_, w_))
+        dlg = ResultDialog(self, r, self._recycle, self.logfile, self._free_before, free_after); self._res = dlg
+        self.tree.clear(); self.cats = []; self.update_sel()      # the old list is stale now; the user starts a new scan on purpose (no automatic rescan)
+        self.scan_info.setText("Done - %s removed. Press Scan or CLEAR 98 GB to look again." % core.human(r.freed))
+        if os.environ.get("EXSL_SHOTS") or os.environ.get("EXSL98_SHOTS"):
             dlg.show(); self.after_result(dlg)
         else:
             dlg.exec()
-        self.scan()
 
     def after_result(self, dlg):
         pass

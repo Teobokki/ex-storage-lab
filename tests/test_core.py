@@ -226,3 +226,27 @@ class StayInPlace(unittest.TestCase):
             self.assertTrue(os.path.isdir(logo_dir) and os.path.isfile(logo) and os.path.isfile(cache_logo))
         trash = j(root, "xdg", "Trash", "files")
         self.assertFalse(os.path.isdir(trash) and any("logo" in x.lower() for x in os.listdir(trash)))
+
+
+class V111(unittest.TestCase):
+    def test_windows_update_folder_is_allowed_contents_only(self):
+        os.environ["WINDIR"] = os.path.join(ROOT, "Windows")
+        try:
+            g = core.Guard(fakeprofile.build(os.path.join(ROOT, "v111"), big_mb=1) and None)
+        except Exception:
+            g = core.Guard()
+        d = os.path.join(ROOT, "Windows", "SoftwareDistribution", "Download")
+        self.assertTrue(core.system_junk(d) and core.system_junk(os.path.join(d, "x", "y.cab")))
+        self.assertTrue(g.ok(d) and g.ok(os.path.join(d, "a.cab")))                 # the root item is no longer refused
+        self.assertFalse(g.ok(os.path.join(ROOT, "Windows", "System32", "x.dll")))
+        self.assertFalse(core.system_junk(os.path.join(ROOT, "Windows", "SoftwareDistribution", "DataStore")))
+        os.environ.pop("WINDIR", None)
+
+    def test_skip_summary_explains_why(self):
+        r = core.Result()
+        r.skipped = [("C:\\Users\\k\\AppData\\Local\\DeepL_SE\\cache\\a", "The process cannot access the file because it is being used by another process")] * 3 + \
+                    [("C:\\Users\\k\\AppData\\Local\\Temp\\b", "Access is denied")]
+        why, where = r.skip_summary()
+        self.assertEqual(dict(why)["in use by a running program"], 3)
+        self.assertTrue(any("denied" in k for k in dict(why)))
+        self.assertTrue(where)

@@ -168,17 +168,31 @@ def protected(path, dirs=None, docs_ok=False):
     return False
 
 
+def system_junk_roots():
+    win = os.environ.get("WINDIR") or os.environ.get("SystemRoot") or "C:\\Windows"
+    pd = os.environ.get("ProgramData") or "C:\\ProgramData"
+    return (os.path.join(win, "SoftwareDistribution", "Download"),
+            os.path.join(win, "ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache"),
+            os.path.join(pd, "Microsoft", "Windows", "DeliveryOptimization", "Cache"))
+
+
 def system_junk(path):
-    """the two Windows-owned junk folders CLEAR 98 GB may offer: Windows Update downloads and the Delivery Optimization cache"""
-    win = _norm(os.environ.get("WINDIR") or os.environ.get("SystemRoot") or "C:\\Windows")
-    pd = _norm(os.environ.get("ProgramData") or "C:\\ProgramData")
+    """the Windows-owned junk folders CLEAR 98 GB may offer (Windows Update downloads, Delivery Optimization cache): the folder
+    itself (it is kept, only its contents are removed) and everything inside it."""
     n = _norm(path)
-    for j in (os.path.join(win, "SoftwareDistribution", "Download"),
-              os.path.join(win, "ServiceProfiles", "NetworkService", "AppData", "Local", "Microsoft", "Windows", "DeliveryOptimization", "Cache"),
-              os.path.join(pd, "Microsoft", "Windows", "DeliveryOptimization", "Cache")):
-        if _inside(n, j) and n != j:                 # contents only, never the folder itself
-            return True
-    return False
+    return any(_inside(n, j) for j in system_junk_roots())
+
+
+def can_write_dir(path):
+    """True when this user may delete in `path` (needs admin for the Windows folders): probe with a throw-away file"""
+    try:
+        probe = os.path.join(path, ".exsl_probe_%d" % os.getpid())
+        with open(probe, "wb") as f:
+            f.write(b"0")
+        os.remove(probe)
+        return True
+    except OSError:
+        return False
 
 
 def folder_has_protected(path, dirs=None):
@@ -207,9 +221,10 @@ class Guard:
         n = _norm(path)
         if os.path.splitdrive(n)[1] in ("", os.sep):            # a drive root / filesystem root
             return False
-        if any(_inside(n, f) for f in self.forbidden) and not system_junk(n):
+        sj = system_junk(n)
+        if any(_inside(n, f) for f in self.forbidden) and not sj:
             return False
-        if not any(_inside(n, a) and _norm(a) != n for a in self.allowed):   # inside (never equal to) an allowed root
+        if not sj and not any(_inside(n, a) and _norm(a) != n for a in self.allowed):   # inside (never equal to) an allowed root
             return False
         if any(_norm(self.dirs[k]) == n for k in self.dirs):    # never a whole known folder itself
             return False
@@ -543,7 +558,10 @@ class Scanner:
             if os.path.isdir(p):
                 it = _dir_item(p, self.cancel, True, label)
                 if it and not hidden_name(p):
-                    cat.items.append(it)
+                    if can_write_dir(p):
+                        cat.items.append(it)
+                    else:
+                        cat.error = "%s found but removing it needs administrator rights - not offered" % human(it.size) if not cat.error else cat.error
         return cat
 
     # 5d. WhatsApp ------------------------------------------------------
@@ -759,6 +777,28 @@ def _xdg_trash(path):          # Linux test runs: freedesktop trash, so tests ca
 class Result:
     def __init__(self):
         self.freed = 0; self.removed = 0; self.skipped = []; self.log = []; self.refused = []
+
+    def skip_summary(self, top=6):
+        """[(reason in plain words, count)] and [(folder, count)] for the end screen"""
+        reasons, where = {}, {}
+        for p, msg in self.skipped:
+            m = (msg or "").lower()
+            if "being used" in m or "in use" in m or "sharing violation" in m or "locked" in m:
+                why = "in use by a running program"
+            elif "denied" in m or "permission" in m or "administrator" in m or "access" in m:
+                why = "access denied (needs admin or owned by another account)"
+            elif "recycle" in m:
+                why = "could not be moved to the Recycle Bin"
+            else:
+                why = msg or "unknown"
+            reasons[why] = reasons.get(why, 0) + 1
+            parts = [x for x in re.split(r"[\\/]+", p) if x]
+            low = [x.lower() for x in parts]
+            k = low.index("local") + 1 if "local" in low and low.index("local") + 1 < len(parts) - 1 else max(len(parts) - 2, 0)
+            loc = os.sep.join(parts[:k + 1]) if len(parts) > 1 else p
+            where[loc] = where.get(loc, 0) + 1
+        s = lambda d: sorted(d.items(), key=lambda kv: -kv[1])[:top]
+        return s(reasons), s(where)
 
     def add_log(self, s):
         self.log.append(time.strftime("%H:%M:%S ") + s)
